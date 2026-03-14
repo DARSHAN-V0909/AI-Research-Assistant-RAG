@@ -2,13 +2,14 @@
 rag_pipeline.py
 ---------------
 Orchestrates the Retrieval Augmented Generation (RAG) pipeline.
-Combines the vector store retriever with the LLM using a LangChain
-RetrievalQA chain and a custom prompt template that constrains the
-model to answer ONLY from the provided document context.
+Uses LangChain Expression Language (LCEL) to combine the vector store
+retriever with the LLM. The custom prompt constrains the model to
+answer ONLY from the provided document context.
 """
 
-from langchain.chains import RetrievalQA
-from langchain.prompts import PromptTemplate
+from langchain_core.prompts import PromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnablePassthrough
 from langchain_community.vectorstores import FAISS
 
 
@@ -44,22 +45,38 @@ def get_rag_prompt() -> PromptTemplate:
     return prompt
 
 
-def get_rag_chain(vector_store: FAISS, llm) -> RetrievalQA:
+def _format_docs(docs):
     """
-    Build a RetrievalQA chain from the vector store and LLM.
+    Format a list of retrieved Document objects into a single context string.
+
+    Args:
+        docs: List of LangChain Document objects.
+
+    Returns:
+        A single string with all document contents joined by double newlines.
+    """
+    return "\n\n".join(doc.page_content for doc in docs)
+
+
+def get_rag_chain(vector_store: FAISS, llm):
+    """
+    Build an LCEL RAG chain from the vector store and LLM.
 
     The chain performs:
       1. Retrieve top-k relevant document chunks from FAISS.
-      2. Inject the chunks as context into the prompt.
-      3. Send the augmented prompt to the LLM.
-      4. Return the generated answer.
+      2. Format the chunks into a context string.
+      3. Inject the context into the prompt alongside the user question.
+      4. Send the augmented prompt to the LLM.
+      5. Parse and return the generated answer.
 
     Args:
         vector_store: A FAISS vector store containing embedded document chunks.
         llm: A LangChain-compatible LLM instance.
 
     Returns:
-        A RetrievalQA chain ready to answer questions.
+        A dict with:
+          - "chain": the LCEL runnable chain
+          - "retriever": the retriever (used to fetch source docs separately)
     """
     # Create a retriever from the vector store (top 4 results by default)
     retriever = vector_store.as_retriever(
@@ -67,26 +84,27 @@ def get_rag_chain(vector_store: FAISS, llm) -> RetrievalQA:
         search_kwargs={"k": 4},
     )
 
-    # Build the chain with the custom prompt
-    chain = RetrievalQA.from_chain_type(
-        llm=llm,
-        chain_type="stuff",  # "stuff" = concatenate all retrieved docs into context
-        retriever=retriever,
-        return_source_documents=True,  # Include source docs in the response
-        chain_type_kwargs={
-            "prompt": get_rag_prompt(),
-        },
+    # Build the LCEL chain
+    chain = (
+        {
+            "context": retriever | _format_docs,
+            "question": RunnablePassthrough(),
+        }
+        | get_rag_prompt()
+        | llm
+        | StrOutputParser()
     )
 
-    return chain
+    return {"chain": chain, "retriever": retriever}
 
 
-def ask_question(chain: RetrievalQA, query: str) -> dict:
+def ask_question(rag_components: dict, query: str) -> dict:
     """
     Run a question through the RAG chain and return the answer.
 
     Args:
-        chain: A configured RetrievalQA chain.
+        rag_components: A dict with "chain" and "retriever" keys
+                        (returned by get_rag_chain).
         query: The user's question.
 
     Returns:
@@ -102,12 +120,18 @@ def ask_question(chain: RetrievalQA, query: str) -> dict:
         raise ValueError("Question cannot be empty. Please enter a valid question.")
 
     try:
-        # Invoke the chain (LangChain v0.2+ uses invoke instead of __call__)
-        result = chain.invoke({"query": query})
+        chain = rag_components["chain"]
+        retriever = rag_components["retriever"]
+
+        # Get the answer from the chain
+        answer = chain.invoke(query)
+
+        # Retrieve source documents separately for display
+        source_documents = retriever.invoke(query)
 
         return {
-            "answer": result.get("result", "No answer generated."),
-            "source_documents": result.get("source_documents", []),
+            "answer": answer,
+            "source_documents": source_documents,
         }
 
     except Exception as e:

@@ -8,7 +8,7 @@ embeddings locally (no API key required).
 
 from langchain_community.vectorstores import FAISS
 from langchain_huggingface import HuggingFaceEmbeddings
-from langchain.schema import Document
+from langchain_core.documents import Document
 from typing import List, Tuple
 
 
