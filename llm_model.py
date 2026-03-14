@@ -89,15 +89,19 @@ def _get_huggingface_llm():
         A HuggingFacePipeline instance.
     """
     try:
-        llm = HuggingFacePipeline.from_model_id(
-            model_id=HUGGINGFACE_MODEL,
-            task="text2text-generation",
-            pipeline_kwargs={
-                "max_new_tokens": 512,
-                "temperature": 0.3,
-                "do_sample": True,
-            },
+        from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, pipeline
+
+        tokenizer = AutoTokenizer.from_pretrained(HUGGINGFACE_MODEL)
+        model = AutoModelForSeq2SeqLM.from_pretrained(HUGGINGFACE_MODEL)
+
+        pipe = pipeline(
+            "text-generation",
+            model=model,
+            tokenizer=tokenizer,
+            max_new_tokens=512,
         )
+
+        llm = HuggingFacePipeline(pipeline=pipe)
         return llm
 
     except Exception as e:
