@@ -95,10 +95,11 @@ def _get_huggingface_llm():
         model = AutoModelForSeq2SeqLM.from_pretrained(HUGGINGFACE_MODEL)
 
         pipe = pipeline(
-            "text-generation",
+            "text2text-generation",
             model=model,
             tokenizer=tokenizer,
-            max_new_tokens=512,
+            max_new_tokens=256,
+            do_sample=False,
         )
 
         llm = HuggingFacePipeline(pipeline=pipe)
